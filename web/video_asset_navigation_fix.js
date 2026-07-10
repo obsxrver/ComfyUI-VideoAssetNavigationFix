@@ -1,0 +1,170 @@
+const { app } = window.comfyAPI.app;
+
+const EXTENSION_NAME = "VideoAssetNavigationFix";
+const VERSION = "2.1.0";
+const GALLERY_SELECTOR = [
+  ".p-galleria",
+  "[data-pc-name='galleria']",
+  "[role='dialog'][aria-modal='true'][data-mask]",
+].join(", ");
+const PRIMEVUE_NAVIGATOR_SELECTOR =
+  ".p-galleria-prev-button, .p-galleria-next-button";
+const CHEVRON_SELECTOR =
+  "[class*='lucide--chevron-left'], [class*='lucide--chevron-right']";
+const STYLE_ID = "video-asset-navigation-fix-styles";
+
+/**
+ * Return the gallery video whose URL changed, if the mutation belongs to the
+ * fullscreen Assets preview. ComfyUI's ResultVideo component keeps the same
+ * <video> element while changing its nested <source>. Browsers do not reload a
+ * media element automatically when only a child source URL changes.
+ */
+export function getGalleryVideoForSourceTarget(target) {
+  if (!(target instanceof Element) || !target.closest(GALLERY_SELECTOR)) {
+    return null;
+  }
+
+  if (target instanceof HTMLVideoElement) {
+    return target;
+  }
+
+  if (target instanceof HTMLSourceElement) {
+    const video = target.parentElement;
+    return video instanceof HTMLVideoElement ? video : null;
+  }
+
+  return null;
+}
+
+function installNavigatorStyles() {
+  if (document.getElementById(STYLE_ID)) return;
+
+  const style = document.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = `
+    .p-galleria-fullscreen .p-galleria-prev-button,
+    .p-galleria-fullscreen .p-galleria-next-button {
+      z-index: 3 !important;
+      pointer-events: auto !important;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function getVisibleGalleryVideo() {
+  const galleries = document.querySelectorAll(GALLERY_SELECTOR);
+  for (const gallery of galleries) {
+    const video = gallery.querySelector("video");
+    if (video instanceof HTMLVideoElement && video.isConnected) return video;
+  }
+  return null;
+}
+
+function isGalleryNavigatorClick(target) {
+  if (!(target instanceof Element)) return false;
+
+  const button = target.closest("button");
+  if (!button || !button.closest(GALLERY_SELECTOR)) return false;
+
+  return (
+    button.matches(PRIMEVUE_NAVIGATOR_SELECTOR) ||
+    button.querySelector(CHEVRON_SELECTOR) !== null
+  );
+}
+
+app.registerExtension({
+  name: EXTENSION_NAME,
+
+  setup() {
+    installNavigatorStyles();
+
+    const pendingVideos = new WeakSet();
+    const reloadVideo = (video, reason) => {
+      if (!video || pendingVideos.has(video)) return;
+
+      pendingVideos.add(video);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          pendingVideos.delete(video);
+          if (!video.isConnected) return;
+
+          video.autoplay = true;
+          video.load();
+          const playPromise = video.play();
+          if (playPromise) {
+            playPromise.catch((error) => {
+              // Navigation is normally a user gesture, so playback with audio
+              // succeeds. Some browsers still enforce muted autoplay after
+              // the asynchronous source update.
+              if (error?.name === "NotAllowedError" && !video.muted) {
+                video.muted = true;
+                video.play().catch((mutedError) => {
+                  if (mutedError?.name !== "AbortError") {
+                    console.warn(
+                      `[${EXTENSION_NAME}] Could not autoplay gallery video.`,
+                      mutedError,
+                    );
+                  }
+                });
+              } else if (error?.name !== "AbortError") {
+                console.warn(
+                  `[${EXTENSION_NAME}] Could not autoplay gallery video.`,
+                  error,
+                );
+              }
+            });
+          }
+          console.info(
+            `[${EXTENSION_NAME}] Reloaded gallery video after ${reason}.`,
+            {
+              source: video.querySelector("source")?.getAttribute("src"),
+              currentSource: video.currentSrc,
+            },
+          );
+        });
+      });
+    };
+
+    const reloadVisibleVideo = (reason) => {
+      // Vue applies the new active item in a microtask. Two animation frames in
+      // reloadVideo ensure its nested <source> has the new URL before load().
+      queueMicrotask(() => reloadVideo(getVisibleGalleryVideo(), reason));
+    };
+
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        const video = getGalleryVideoForSourceTarget(mutation.target);
+        reloadVideo(video, "source change");
+      }
+    });
+
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["src"],
+      subtree: true,
+    });
+
+    document.addEventListener("click", (event) => {
+      if (isGalleryNavigatorClick(event.target)) {
+        reloadVisibleVideo("navigator click");
+      }
+    });
+
+    // Capture is required for the newer MediaLightbox, which stops keydown
+    // propagation at the dialog element.
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (
+          (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+          getVisibleGalleryVideo()
+        ) {
+          reloadVisibleVideo(`${event.key} key`);
+        }
+      },
+      true,
+    );
+
+    console.info(`[${EXTENSION_NAME}] Loaded v${VERSION}.`);
+  },
+});
