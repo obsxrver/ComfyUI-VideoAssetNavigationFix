@@ -10,9 +10,9 @@ source URL. Browsers do not automatically reload a video for that change, so
 the gallery advances internally but continues to display the old video. This
 extension detects the changed source and reloads the existing video element.
 
-The newly selected video starts playing automatically. Playback keeps audio
-enabled when the browser permits it and falls back to muted autoplay when the
-browser blocks unmuted playback.
+The newly selected video starts playing automatically and loops continuously.
+Playback keeps audio enabled when the browser permits it and falls back to
+muted autoplay when the browser blocks unmuted playback.
 
 It also ensures the gallery navigation buttons remain clickable above native
 video controls.

@@ -1,7 +1,7 @@
 const { app } = window.comfyAPI.app;
 
 const EXTENSION_NAME = "VideoAssetNavigationFix";
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const GALLERY_SELECTOR = [
   ".p-galleria",
   "[data-pc-name='galleria']",
@@ -89,6 +89,7 @@ app.registerExtension({
           if (!video.isConnected) return;
 
           video.autoplay = true;
+          video.loop = true;
           video.load();
           const playPromise = video.play();
           if (playPromise) {
