@@ -12,7 +12,9 @@ extension detects the changed source and reloads the existing video element.
 
 It also keeps the lightbox's current asset ID synchronized after left/right
 navigation. Without that synchronization, generating a new asset while the
-lightbox is open can jump back to the asset that originally opened it.
+lightbox is open can jump back to the asset that originally opened it. A
+DOM-level fallback restores the navigated-to asset on frontend builds that do
+not expose the lightbox's Vue state.
 
 The newly selected video starts playing automatically and loops continuously.
 Playback keeps audio enabled when the browser permits it and falls back to

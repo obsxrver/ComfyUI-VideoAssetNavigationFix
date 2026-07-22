@@ -1,7 +1,7 @@
 const { app } = window.comfyAPI.app;
 
 const EXTENSION_NAME = "VideoAssetNavigationFix";
-const VERSION = "2.3.0";
+const VERSION = "2.4.0";
 const GALLERY_SELECTOR = [
   ".p-galleria",
   "[data-pc-name='galleria']",
@@ -68,6 +68,33 @@ function getVisibleGallery() {
   return null;
 }
 
+function getGalleryMediaUrl(gallery) {
+  const source = gallery?.querySelector(
+    "video source[src], audio source[src], video[src], audio[src], img[src]",
+  );
+  return source?.getAttribute("src") || null;
+}
+
+function getGalleryNavigator(gallery, direction) {
+  const primeVueSelector =
+    direction === 1
+      ? ".p-galleria-next-button"
+      : ".p-galleria-prev-button";
+  const chevronSelector =
+    direction === 1
+      ? "[class*='lucide--chevron-right']"
+      : "[class*='lucide--chevron-left']";
+  return (
+    gallery?.querySelector(primeVueSelector) ||
+    gallery?.querySelector(chevronSelector)?.closest("button") ||
+    null
+  );
+}
+
+function nextAnimationFrame() {
+  return new Promise((resolve) => requestAnimationFrame(resolve));
+}
+
 /**
  * Find the Assets sidebar component behind the teleported lightbox. The
  * frontend keeps the ID used to preserve the active item in this setup state.
@@ -126,6 +153,12 @@ app.registerExtension({
     installNavigatorStyles();
 
     const pendingVideos = new WeakSet();
+    let trackedGallery = null;
+    let rememberedMediaUrl = null;
+    let navigationVersion = 0;
+    let userNavigationPending = false;
+    let galleryCheckPending = false;
+    let restoreInProgress = false;
     const reloadVideo = (video, reason) => {
       if (!video || pendingVideos.has(video)) return;
 
@@ -189,16 +222,106 @@ app.registerExtension({
       });
     };
 
+    const rememberUserNavigation = () => {
+      const version = ++navigationVersion;
+      userNavigationPending = true;
+      queueMicrotask(() => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (version !== navigationVersion) return;
+
+            const gallery = getVisibleGallery();
+            const mediaUrl = getGalleryMediaUrl(gallery);
+            trackedGallery = gallery;
+            if (mediaUrl) rememberedMediaUrl = mediaUrl;
+            userNavigationPending = false;
+          });
+        });
+      });
+    };
+
+    const restoreRememberedMedia = async (gallery, targetUrl) => {
+      if (restoreInProgress) return;
+
+      restoreInProgress = true;
+      const visitedUrls = new Set();
+      const maximumSteps = 250;
+
+      for (let step = 0; step < maximumSteps; step += 1) {
+        const currentUrl = getGalleryMediaUrl(gallery);
+        if (currentUrl === targetUrl) {
+          restoreInProgress = false;
+          syncAssetsGallerySelection(gallery);
+          return;
+        }
+        if (!currentUrl || visitedUrls.has(currentUrl)) break;
+
+        visitedUrls.add(currentUrl);
+        const nextButton = getGalleryNavigator(gallery, 1);
+        if (!(nextButton instanceof HTMLElement)) break;
+
+        nextButton.click();
+        await nextAnimationFrame();
+        await nextAnimationFrame();
+
+        const currentGallery = getVisibleGallery();
+        if (!currentGallery || currentGallery !== gallery) break;
+      }
+
+      const currentUrl = getGalleryMediaUrl(gallery);
+      if (currentUrl) rememberedMediaUrl = currentUrl;
+      restoreInProgress = false;
+    };
+
+    const checkGallerySelection = () => {
+      if (galleryCheckPending) return;
+
+      galleryCheckPending = true;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          galleryCheckPending = false;
+          const gallery = getVisibleGallery();
+
+          if (!gallery) {
+            trackedGallery = null;
+            rememberedMediaUrl = null;
+            return;
+          }
+
+          const mediaUrl = getGalleryMediaUrl(gallery);
+          if (gallery !== trackedGallery) {
+            trackedGallery = gallery;
+            rememberedMediaUrl = mediaUrl;
+            return;
+          }
+
+          if (
+            !mediaUrl ||
+            !rememberedMediaUrl ||
+            mediaUrl === rememberedMediaUrl ||
+            userNavigationPending ||
+            restoreInProgress
+          ) {
+            return;
+          }
+
+          void restoreRememberedMedia(gallery, rememberedMediaUrl);
+        });
+      });
+    };
+
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         const video = getGalleryVideoForSourceTarget(mutation.target);
         reloadVideo(video, "source change");
       }
+      checkGallerySelection();
     });
 
     observer.observe(document.body, {
       attributes: true,
       attributeFilter: ["src"],
+      childList: true,
       subtree: true,
     });
 
@@ -206,6 +329,7 @@ app.registerExtension({
       if (isGalleryNavigatorClick(event.target)) {
         reloadVisibleVideo("navigator click");
         syncGallerySelection();
+        if (!restoreInProgress) rememberUserNavigation();
       }
     });
 
@@ -220,6 +344,7 @@ app.registerExtension({
         ) {
           reloadVisibleVideo(`${event.key} key`);
           syncGallerySelection();
+          if (!restoreInProgress) rememberUserNavigation();
         }
       },
       true,
