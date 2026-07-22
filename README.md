@@ -1,7 +1,7 @@
 # ComfyUI Video Asset Navigation Fix
 
-Frontend-only ComfyUI custom node that fixes the left/right navigation arrows
-when previewing video files from the **Assets > Imported** menu.
+Frontend-only ComfyUI custom node that fixes lightbox navigation in the
+**Assets** sidebar.
 
 ## What it fixes
 
@@ -9,6 +9,10 @@ ComfyUI 1.42.15 reuses the same HTML video element while changing its nested
 source URL. Browsers do not automatically reload a video for that change, so
 the gallery advances internally but continues to display the old video. This
 extension detects the changed source and reloads the existing video element.
+
+It also keeps the lightbox's current asset ID synchronized after left/right
+navigation. Without that synchronization, generating a new asset while the
+lightbox is open can jump back to the asset that originally opened it.
 
 The newly selected video starts playing automatically and loops continuously.
 Playback keeps audio enabled when the browser permits it and falls back to

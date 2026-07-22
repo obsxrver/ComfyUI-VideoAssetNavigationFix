@@ -1,7 +1,7 @@
 const { app } = window.comfyAPI.app;
 
 const EXTENSION_NAME = "VideoAssetNavigationFix";
-const VERSION = "2.2.0";
+const VERSION = "2.3.0";
 const GALLERY_SELECTOR = [
   ".p-galleria",
   "[data-pc-name='galleria']",
@@ -52,12 +52,59 @@ function installNavigatorStyles() {
 }
 
 function getVisibleGalleryVideo() {
-  const galleries = document.querySelectorAll(GALLERY_SELECTOR);
-  for (const gallery of galleries) {
+  const gallery = getVisibleGallery();
+  if (gallery) {
     const video = gallery.querySelector("video");
     if (video instanceof HTMLVideoElement && video.isConnected) return video;
   }
   return null;
+}
+
+function getVisibleGallery() {
+  const galleries = document.querySelectorAll(GALLERY_SELECTOR);
+  for (const gallery of galleries) {
+    if (gallery.isConnected) return gallery;
+  }
+  return null;
+}
+
+/**
+ * Find the Assets sidebar component behind the teleported lightbox. The
+ * frontend keeps the ID used to preserve the active item in this setup state.
+ */
+function getAssetsGalleryState(gallery) {
+  let instance = gallery?.__vueParentComponent;
+  while (instance) {
+    const state = instance.setupState;
+    if (
+      state &&
+      "currentGalleryAssetId" in state &&
+      "galleryActiveIndex" in state &&
+      "previewableVisibleAssets" in state
+    ) {
+      return state;
+    }
+    instance = instance.parent;
+  }
+  return null;
+}
+
+/**
+ * Keep ComfyUI's stable asset ID aligned with the index changed by lightbox
+ * navigation. Otherwise a generated-assets refresh restores the asset that
+ * originally opened the lightbox.
+ */
+export function syncAssetsGallerySelection(gallery) {
+  const state = getAssetsGalleryState(gallery);
+  if (!state) return false;
+
+  const index = state.galleryActiveIndex;
+  const assets = state.previewableVisibleAssets;
+  const assetId = Array.isArray(assets) ? assets[index]?.id : null;
+  if (typeof assetId !== "string") return false;
+
+  state.currentGalleryAssetId = assetId;
+  return true;
 }
 
 function isGalleryNavigatorClick(target) {
@@ -132,6 +179,16 @@ app.registerExtension({
       queueMicrotask(() => reloadVideo(getVisibleGalleryVideo(), reason));
     };
 
+    const syncGallerySelection = () => {
+      // Keyboard handling runs in capture phase, so defer until ComfyUI has
+      // applied the navigation event and updated the active index.
+      queueMicrotask(() => {
+        requestAnimationFrame(() => {
+          syncAssetsGallerySelection(getVisibleGallery());
+        });
+      });
+    };
+
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         const video = getGalleryVideoForSourceTarget(mutation.target);
@@ -148,6 +205,7 @@ app.registerExtension({
     document.addEventListener("click", (event) => {
       if (isGalleryNavigatorClick(event.target)) {
         reloadVisibleVideo("navigator click");
+        syncGallerySelection();
       }
     });
 
@@ -158,9 +216,10 @@ app.registerExtension({
       (event) => {
         if (
           (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
-          getVisibleGalleryVideo()
+          getVisibleGallery()
         ) {
           reloadVisibleVideo(`${event.key} key`);
+          syncGallerySelection();
         }
       },
       true,
