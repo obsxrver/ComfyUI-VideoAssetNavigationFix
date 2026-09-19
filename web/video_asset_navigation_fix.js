@@ -1,7 +1,7 @@
 const { app } = window.comfyAPI.app;
 
 const EXTENSION_NAME = "VideoAssetNavigationFix";
-const VERSION = "2.4.0";
+const VERSION = "2.4.1";
 const GALLERY_SELECTOR = [
   ".p-galleria",
   "[data-pc-name='galleria']",
@@ -207,9 +207,15 @@ app.registerExtension({
     };
 
     const reloadVisibleVideo = (reason) => {
-      // Vue applies the new active item in a microtask. Two animation frames in
-      // reloadVideo ensure its nested <source> has the new URL before load().
-      queueMicrotask(() => reloadVideo(getVisibleGalleryVideo(), reason));
+      // The capture-phase keyboard listener runs before MediaLightbox updates
+      // its active index. Wait through Vue's queued render before looking up
+      // the video; looking it up in the first microtask can retain the old,
+      // disconnected element when keyed ResultVideo components are remounted.
+      queueMicrotask(() => {
+        requestAnimationFrame(() => {
+          reloadVideo(getVisibleGalleryVideo(), reason);
+        });
+      });
     };
 
     const syncGallerySelection = () => {

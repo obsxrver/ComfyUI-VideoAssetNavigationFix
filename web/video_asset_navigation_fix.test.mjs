@@ -18,7 +18,7 @@ globalThis.HTMLVideoElement = FakeHTMLVideoElement;
 globalThis.HTMLSourceElement = FakeHTMLSourceElement;
 globalThis.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 
-test("restores the navigated asset after generated assets refresh", async () => {
+test("reloads after keyboard navigation and restores after refresh", async () => {
   let extension;
   let observerCallback;
   let mediaUrls = ["original.png", "navigated.png"];
@@ -29,12 +29,27 @@ test("restores the navigated asset after generated assets refresh", async () => 
   const media = {
     getAttribute: () => mediaUrls[activeIndex],
   };
+  const createVideo = (name) => {
+    const video = new FakeHTMLVideoElement(name);
+    video.loadCount = 0;
+    video.playCount = 0;
+    video.load = () => {
+      video.loadCount += 1;
+    };
+    video.play = () => {
+      video.playCount += 1;
+      return Promise.resolve();
+    };
+    video.querySelector = () => media;
+    return video;
+  };
+  let visibleVideo = createVideo("original-video");
 
   const gallery = new FakeHTMLElement("gallery");
   const nextButton = new FakeHTMLElement("next-button");
   gallery.closest = () => gallery;
   gallery.querySelector = (selector) => {
-    if (selector === "video") return null;
+    if (selector === "video") return visibleVideo;
     if (selector === ".p-galleria-next-button") return nextButton;
     if (selector.includes("source[src]")) return media;
     return null;
@@ -84,10 +99,24 @@ test("restores the navigated asset after generated assets refresh", async () => 
   observerCallback([{ target: gallery }]);
   await settle();
 
+  const originalVideo = visibleVideo;
+  const navigatedVideo = createVideo("navigated-video");
   windowListeners.get("keydown")({ key: "ArrowRight" });
-  activeIndex = 1;
-  observerCallback([{ target: gallery }]);
+  // MediaLightbox receives the same key event after the extension's window
+  // capture listener. Vue then replaces the keyed ResultVideo in a microtask.
+  queueMicrotask(() => {
+    activeIndex = 1;
+    originalVideo.isConnected = false;
+    visibleVideo = navigatedVideo;
+    observerCallback([{ target: gallery }]);
+  });
   await settle();
+
+  assert.equal(originalVideo.loadCount, 0);
+  assert.equal(navigatedVideo.loadCount, 1);
+  assert.equal(navigatedVideo.playCount, 1);
+  assert.equal(navigatedVideo.autoplay, true);
+  assert.equal(navigatedVideo.loop, true);
 
   mediaUrls = ["new.png", "original.png", "navigated.png"];
   activeIndex = 1;
